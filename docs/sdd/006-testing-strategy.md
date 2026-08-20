@@ -18,7 +18,7 @@ Status: Accepted · Last updated: 2026-08-20
 
 | Layer | What is exercised | What is substituted |
 | --- | --- | --- |
-| `domain` | Invariants of `NewUser`, error wrapping. | Nothing. |
+| `domain` | Invariants of every constructor, the run lifecycle, module version ordering, secret redaction, error wrapping. | Nothing. |
 | `repository/memory` | CRUD semantics, ordering, copy-on-store, cancellation, concurrency. | Nothing. |
 | `service` | Use-case rules, error wrapping and propagation. | `IDGenerator` and `Clock` injected for determinism; a hand-written failing repository for the error paths; the real memory adapter otherwise. |
 | `transport/http` | Routing, DTO binding, status and error mapping, middleware, headers, logging. | `handler.UserUseCases` stub for transport-only behaviour; the real service for end-to-end flows. |
@@ -55,6 +55,18 @@ applies while reading the connection rather than while handling a request:
 
 Both bind `127.0.0.1:0` and clean up after themselves.
 
+## Testing unexported helpers
+
+The domain's validation and version helpers are unexported and are exercised
+through the constructors that use them, from an external `domain_test` package
+— which is also how callers meet them. `assertValidationError` is the shared
+helper: every domain failure must wrap `ErrInvalidInput` and name a field, so
+one assertion covers both halves of the contract.
+
+`TestSensitiveVariableGoSyntaxIsNotRedacted` is deliberately unusual: it records
+a limitation rather than a guarantee, and skips if `%#v` ever stops exposing the
+value.
+
 ## Notable regression test
 
 `TestAccessLogReportsTheMappedStatus` exists because of a real defect found by
@@ -70,7 +82,7 @@ Coverage is a signal, not a target. The standard is behavioural: every
 acceptance criterion in [002-requirements.md](002-requirements.md) names the
 test that verifies it, and every error-mapping branch has a case.
 
-`make test-cover` reports the current total, which is **91.9%** of statements.
+`make test-cover` reports the current total, which is **95.0%** of statements.
 
 It passes `-coverpkg=./...` deliberately: the transport subpackages
 (`handler`, `middleware`, `response`) are exercised by tests that live in

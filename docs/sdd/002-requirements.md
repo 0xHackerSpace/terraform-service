@@ -102,6 +102,66 @@ Acceptance criteria:
 Verified by: `TestRequestIDMiddleware`, `TestErrorMapping`,
 `TestAccessLogReportsTheMappedStatus`.
 
+### FR-009 — Terraform domain model
+
+The domain layer models the platform's vocabulary, so use cases can be built on
+enforced invariants rather than on validation scattered across handlers.
+
+Scope note: this requirement covers the **domain layer only**. Services,
+repositories and endpoints for these entities are not in scope — see
+[001-project-overview.md](001-project-overview.md#non-goals).
+
+Acceptance criteria:
+- `Organization`, `Project`, `Workspace`, `VariableSet` (with `Variable`), `Run`
+  and `Module` each have a validating constructor that is the only way to obtain
+  a valid value.
+- A violated invariant returns a `*ValidationError` naming the field, wrapping
+  `ErrInvalidInput`.
+- Entities reference each other by ID; no entity embeds another.
+- A `Workspace` working directory must be relative and cannot traverse outside
+  the configuration root.
+- Variable keys are unique per `(category, key)` within a set.
+- A `Module`'s versions are unique and ordered numerically.
+- The domain remains free of Fiber, `net/http` and JSON tags.
+
+Verified by: `TestNewOrganization`, `TestNewProject`, `TestNewWorkspace`,
+`TestNewVariableSet`, `TestNewRun`, `TestNewModule`,
+`TestIdentifierValidationEdges`, `TestWorkingDirectoryValidation`,
+`TestVersionParsing`.
+
+### FR-010 — Run lifecycle
+
+A run's status may only follow the declared lifecycle.
+
+Acceptance criteria:
+- A new run always starts `pending`; status is not a constructor parameter.
+- Legal transitions follow the state diagram in
+  [005-domain-model.md](005-domain-model.md#run).
+- An illegal transition is refused and leaves the run unmodified — no partial
+  mutation.
+- Terminal statuses (`applied`, `planned_and_finished`, `discarded`, `errored`,
+  `canceled`) admit no further transition.
+- `UpdatedAt` advances on every accepted transition.
+
+Verified by: `TestRunTransitions`, `TestRunTransitionRejectsBadInput`,
+`TestRunStatus`, `TestRunCanTransitionTo`.
+
+### FR-011 — Sensitive variables do not leak
+
+Acceptance criteria:
+- A `Variable` marked sensitive renders as `[REDACTED]` through `fmt`'s `%v`,
+  `%s` and `%+v`, and through `log/slog`.
+- The key remains visible; only the value is redacted.
+- A non-sensitive value renders normally.
+- The value stays readable through the `Value` field, for the executor that
+  needs it.
+
+Known limitation: `fmt`'s `%#v` prints the Go-syntax representation and by
+design ignores `Stringer`, so it exposes the value. Recorded by
+`TestSensitiveVariableGoSyntaxIsNotRedacted`.
+
+Verified by: `TestSensitiveVariableNeverRenders`.
+
 ## Non-functional requirements
 
 ### NFR-001 — Graceful shutdown
@@ -142,7 +202,9 @@ Verified by: `TestAccessLogReportsTheMappedStatus`.
 
 Acceptance criteria:
 - `internal/domain`, `internal/service` and `internal/repository` do not import
-  Fiber, `net/http`, or any JSON tag.
+  Fiber, `net/http`, or any JSON tag. The domain's single use of `log/slog` is
+  the `slog.LogValuer` implementation that redacts sensitive variables; it does
+  not log.
 - The check is mechanical: `make lint` plus
   `go list -deps ./internal/domain ./internal/service | grep fiber` returning
   nothing.

@@ -6,8 +6,9 @@ Status: Accepted · Last updated: 2026-08-20
 
 `terraform-service` is a Go REST API built on Fiber. This document set describes
 the service as it exists today: a production-shaped foundation — configuration,
-observability, error handling, lifecycle management and tests — with a single
-`User` resource that exercises every architectural boundary end to end.
+observability, error handling, lifecycle management and tests — with a `User`
+resource that exercises every architectural boundary end to end, and a modelled
+domain for a Terraform collaboration platform.
 
 ## Problem statement
 
@@ -24,6 +25,9 @@ In scope today:
 
 - HTTP API with a versioned prefix (`/api/v1`) and operational endpoints.
 - CRUD-shaped use cases for `User` (create, get, list, delete).
+- Domain entities and invariants for `Organization`, `Project`, `Workspace`,
+  `VariableSet`, `Run` and `Module` — the platform's vocabulary, including the
+  run lifecycle. See [005-domain-model.md](005-domain-model.md).
 - Environment-based configuration validated at startup.
 - Structured logging with request correlation.
 - Centralized error mapping with a stable error envelope.
@@ -41,6 +45,9 @@ not in anticipation of one.
 - A durable datastore. The `UserRepository` port exists precisely so one can be
   added without touching the service or the domain.
 - Update semantics (`PUT`/`PATCH`) — not required by any current use case.
+- Services, repositories and endpoints for the Terraform entities. They exist in
+  the domain layer only; wiring them up is the next increment, and the shape of
+  that work is already set by the `User` slice.
 - Metrics, tracing and OpenAPI generation. See
   [007-operational-requirements.md](007-operational-requirements.md).
 - Pagination and filtering on the collection endpoint. The list response is

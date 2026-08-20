@@ -14,6 +14,11 @@ Bootstrap complete and verified. A Go 1.24 REST API on Fiber v2, serving a
 structured logging, centralized error mapping, graceful shutdown, tests, a
 container image and a Makefile.
 
+The domain layer now also models the Terraform platform vocabulary —
+`Organization`, `Project`, `Workspace`, `VariableSet`/`Variable`, `Run` and
+`Module`. **These are domain-only**: they have no service, repository or
+endpoint yet. `User` remains the only end-to-end slice.
+
 `go build ./...`, `go vet ./...`, `golangci-lint run ./...` and
 `go test -race ./...` all pass. The service was run and every endpoint was
 exercised over HTTP, including a SIGTERM shutdown.
@@ -35,11 +40,18 @@ intentional at this stage, not an oversight.
 - Centralized error mapping (`response.Classify`) and a stable error envelope.
 - `domain.User` with invariants enforced in `NewUser`; sentinel errors plus
   `ValidationError`.
+- Terraform domain entities, each with a validating constructor:
+  `Organization`, `Project`, `Workspace` (execution mode, Terraform version,
+  path-traversal-safe working directory), `VariableSet`/`Variable` (per-category
+  key uniqueness, self-redacting secrets), `Run` (status lifecycle with a
+  transition table), `Module` (registry triple, ordered version publication).
+- Shared domain validation helpers (`validation.go`) and a dependency-free
+  `major.minor.patch` parser (`version.go`).
 - `UserService` with injectable `IDGenerator` and `Clock`.
 - Thread-safe in-memory `UserRepository` with an email uniqueness index.
 - Graceful shutdown via `signal.NotifyContext` (SIGINT/SIGTERM).
 - Tests across domain, config, observability, repository, service, transport and
-  app lifecycle: 39 test functions, 91.9% statement coverage
+  app lifecycle: 63 test functions, 95.0% statement coverage
   (`go test -coverpkg=./...`).
 - Multi-stage Dockerfile onto distroless `nonroot`; Compose file; Makefile;
   `.golangci.yml`.
@@ -66,6 +78,12 @@ Dependencies point inwards. Full description in
   visible to the client.
 - The list endpoint returns an object (`{"users":[…]}`) so pagination can be
   added without breaking clients.
+- Domain entities reference each other by ID, never by embedded struct; rules
+  about one entity live in that entity — [ADR-0005](../decisions/0005-domain-entity-relationships.md).
+- `Workspace` stores both `OrganizationID` and `ProjectID`, so it can be scoped
+  without a join. Safe only while re-parenting is unsupported.
+- Module versions are `major.minor.patch` only; pre-release and build metadata
+  are rejected rather than mis-ordered.
 
 ## Constraints
 
@@ -89,6 +107,14 @@ Dependencies point inwards. Full description in
 - `TestRunReturnsListenErrors` binds `203.0.113.1:8080` (TEST-NET-3) to force a
   bind failure; it would behave differently on a host that has that address
   configured.
+- An illegal `Run` status transition returns `ErrInvalidInput` (→ 400). A
+  conflict (409) is arguably more correct; deferred until a use case exposes
+  transitions over HTTP. See docs/sdd/005-domain-model.md.
+- Nothing enforces referential integrity between domain entities — a workspace
+  can name a project ID that does not exist. That belongs to the use case layer
+  and, later, a foreign key.
+- Sensitive variable redaction covers fmt's %v/%s/%+v and log/slog, but not
+  `%#v` or a direct read of the `Value` field. Documented, not a guarantee.
 
 ## Work In Progress
 
@@ -98,20 +124,29 @@ None. The bootstrap is finished and committed.
 
 Not started; listed in rough order of likely value.
 
-1. Persistent adapter (PostgreSQL) implementing `service.UserRepository`, with
-   its ping registered as a `handler.ReadinessCheck`.
-2. Authentication middleware on the `v1` group (the seam is marked in
+1. Services, repository ports and endpoints for the Terraform entities. The
+   `User` slice is the template; `Organization` → `Project` → `Workspace` is
+   the natural order, since each depends on the one before.
+2. Persistent adapter (PostgreSQL) implementing the repository ports, with its
+   ping registered as a `handler.ReadinessCheck`.
+3. Authentication middleware on the `v1` group (the seam is marked in
    `router.go`).
-3. Pagination and filtering on `GET /api/v1/users`.
-4. OpenTelemetry tracing and Prometheus metrics as transport middleware.
-5. A CI workflow running `make check` and the container build.
-6. OpenAPI generation from the transport layer.
+4. Pagination and filtering on collection endpoints.
+5. OpenTelemetry tracing and Prometheus metrics as transport middleware.
+6. A CI workflow running `make check` and the container build.
+7. OpenAPI generation from the transport layer.
 
 ## Last Relevant Changes
 
 - **2026-08-20** — Initial bootstrap: full project structure, Fiber HTTP layer,
   user use cases, in-memory adapter, tests, Docker, Makefile, SDD documents,
   ADRs 0001–0004.
+- **2026-08-20** — Added the Terraform domain entities (`Organization`,
+  `Project`, `Workspace`, `VariableSet`/`Variable`, `Run`, `Module`) with
+  shared validation helpers, a version parser and 25 new tests. Domain layer
+  only — no service, repository or endpoint. Recorded as
+  [ADR-0005](../decisions/0005-domain-entity-relationships.md); specification in
+  [SDD 005](../sdd/005-domain-model.md).
 - **2026-08-20** — Fixed a real defect found while running the service: Fiber
   invokes its `ErrorHandler` above the middleware chain, so the access log
   reported `200 / INFO` for every failure. Error classification moved into

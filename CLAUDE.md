@@ -47,6 +47,10 @@ other one. `internal/domain` is the centre and depends on nothing.
 - DTOs live in the handler package. Domain entities are never bound to a request
   or serialised directly.
 - Errors are wrapped with `%w` and never replaced.
+- Domain entities are built only through their validating constructor. Entities
+  reference each other by ID, never by embedded struct.
+- Only `User` has a service, repository and endpoints; the other entities are
+  domain-only. Read `docs/sdd/005-domain-model.md` before extending them.
 - Tests are external (`package foo_test`), table-driven where behaviour varies,
   and use the standard `testing` package only — no assertion or mocking library.
 - Constructors take dependencies as parameters and return concrete types.
@@ -161,6 +165,7 @@ if the change was architectural → project memory updated if the state changed.
 | [0002](docs/decisions/0002-explicit-dependency-injection.md) | Dependency injection is explicit, in one composition root. |
 | [0003](docs/decisions/0003-repository-boundary.md) | Repository ports are declared by their consumer. |
 | [0004](docs/decisions/0004-structured-logging.md) | Structured logging with `log/slog`, passed explicitly. |
+| [0005](docs/decisions/0005-domain-entity-relationships.md) | Entities reference each other by ID; entity-only rules live in the entity. |
 
 Non-obvious detail worth knowing: Fiber runs its `ErrorHandler` *above* the
 middleware chain, so middleware cannot read the final status. The logging

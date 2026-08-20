@@ -54,6 +54,7 @@ Status: Superseded by ADR-0010
 | [0002](0002-explicit-dependency-injection.md) | Explicit dependency injection | Accepted |
 | [0003](0003-repository-boundary.md) | Repository ports declared by their consumer | Accepted |
 | [0004](0004-structured-logging.md) | Structured logging with log/slog | Accepted |
+| [0005](0005-domain-entity-relationships.md) | Flat entity references and where behaviour lives | Accepted |
 
 ## Template
 

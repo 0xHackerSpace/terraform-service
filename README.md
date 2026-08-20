@@ -1,8 +1,9 @@
 # terraform-service
 
 A production-shaped Go REST API built on [Fiber](https://gofiber.io), organised
-as ports and adapters. One `User` resource exercises every architectural
-boundary end to end, so the structure is demonstrated rather than described.
+as ports and adapters. A `User` resource exercises every architectural boundary
+end to end, so the structure is demonstrated rather than described, and the
+domain layer models the Terraform platform vocabulary it is being built for.
 
 Two direct module requires, and only one module beyond the standard library that
 Fiber does not already pull in.
@@ -17,6 +18,9 @@ dropping traffic. Each answer is implemented once and tested.
 What is here:
 
 - HTTP API under `/api/v1`, plus liveness and readiness endpoints.
+- A modelled domain: `Organization`, `Project`, `Workspace`, `VariableSet`,
+  `Run` and `Module`, each with enforced invariants — including the run status
+  lifecycle and self-redacting sensitive variables.
 - Environment-based configuration, validated at startup — the process refuses to
   start on a bad value.
 - Structured logging with `log/slog`; one access log per request, correlated by
@@ -246,6 +250,7 @@ Recorded as ADRs in [docs/decisions/](docs/decisions/):
 | [0002](docs/decisions/0002-explicit-dependency-injection.md) | Explicit dependency injection in one composition root — no container. |
 | [0003](docs/decisions/0003-repository-boundary.md) | Repository ports declared by their consumer, not beside the implementation. |
 | [0004](docs/decisions/0004-structured-logging.md) | `log/slog` for structured logging, passed explicitly, no global. |
+| [0005](docs/decisions/0005-domain-entity-relationships.md) | Entities reference each other by ID; rules about one entity live in that entity. |
 
 Smaller choices worth stating:
 
@@ -280,5 +285,9 @@ resume work without prior context:
 
 Deliberately absent, each awaiting a real requirement: authentication, a durable
 datastore, update semantics on users, pagination, metrics and tracing, OpenAPI
-generation. The seams for all of them are described in
+generation.
+
+The Terraform entities exist in the domain layer only — they have no service,
+repository or endpoint yet. `User` is the template for that work; see
+[docs/memory/project-memory.md](docs/memory/project-memory.md#next-candidates). The seams for all of them are described in
 [docs/sdd/003-architecture.md](docs/sdd/003-architecture.md#extension-points).
