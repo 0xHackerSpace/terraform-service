@@ -154,10 +154,9 @@ func (r *Run) CanTransitionTo(next RunStatus) bool {
 
 // TransitionTo advances the run's status and stamps UpdatedAt.
 //
-// An illegal move returns a *ValidationError on the status field, so it
-// classifies as ErrInvalidInput. That is a deliberate simplification: no use
-// case exposes transitions over HTTP yet, and when one does, answering 409
-// rather than 400 is worth revisiting — see docs/sdd/005-domain-model.md.
+// A malformed argument is a *ValidationError (invalid input); a move that is
+// simply not available from the current status wraps ErrConflict, because the
+// request is well-formed and the state is what refuses it.
 func (r *Run) TransitionTo(next RunStatus, at time.Time) error {
 	if !next.Valid() {
 		return newValidationError("status", fmt.Sprintf("%q is not a known run status", next))
@@ -166,10 +165,10 @@ func (r *Run) TransitionTo(next RunStatus, at time.Time) error {
 		return newValidationError("updated_at", "must not be zero")
 	}
 	if r.Status == next {
-		return newValidationError("status", fmt.Sprintf("run is already %s", next))
+		return fmt.Errorf("run is already %s: %w", next, ErrConflict)
 	}
 	if !r.CanTransitionTo(next) {
-		return newValidationError("status", fmt.Sprintf("a %s run cannot become %s", r.Status, next))
+		return fmt.Errorf("a %s run cannot become %s: %w", r.Status, next, ErrConflict)
 	}
 
 	r.Status = next

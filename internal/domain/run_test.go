@@ -1,6 +1,7 @@
 package domain_test
 
 import (
+	"errors"
 	"testing"
 	"time"
 
@@ -171,7 +172,9 @@ func TestRunTransitions(t *testing.T) {
 				if err == nil {
 					t.Fatalf("error = nil, want the transition to %v to be refused", tt.path)
 				}
-				assertValidationError(t, err, "status")
+				if !errors.Is(err, domain.ErrConflict) {
+					t.Fatalf("error = %v, want it to wrap ErrConflict", err)
+				}
 				return
 			}
 			if err != nil {
@@ -208,7 +211,9 @@ func TestRunTransitionRejectsBadInput(t *testing.T) {
 
 		run := newRun(t)
 		err := run.TransitionTo(domain.RunStatusPending, runCreatedAt.Add(time.Minute))
-		assertValidationError(t, err, "status")
+		if !errors.Is(err, domain.ErrConflict) {
+			t.Fatalf("error = %v, want it to wrap ErrConflict", err)
+		}
 	})
 
 	t.Run("a zero timestamp", func(t *testing.T) {

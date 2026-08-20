@@ -14,10 +14,10 @@ Bootstrap complete and verified. A Go 1.24 REST API on Fiber v2, serving a
 structured logging, centralized error mapping, graceful shutdown, tests, a
 container image and a Makefile.
 
-The domain layer now also models the Terraform platform vocabulary —
-`Organization`, `Project`, `Workspace`, `VariableSet`/`Variable`, `Run` and
-`Module`. **These are domain-only**: they have no service, repository or
-endpoint yet. `User` remains the only end-to-end slice.
+The Terraform platform is served end to end: `Organization`, `Project`,
+`Workspace`, `VariableSet`/`Variable`, `Run` and `Module` each have a use case,
+an in-memory repository adapter and HTTP endpoints, alongside the original
+`User` slice.
 
 `go build ./...`, `go vet ./...`, `golangci-lint run ./...` and
 `go test -race ./...` all pass. The service was run and every endpoint was
@@ -47,11 +47,24 @@ intentional at this stage, not an oversight.
   transition table), `Module` (registry triple, ordered version publication).
 - Shared domain validation helpers (`validation.go`) and a dependency-free
   `major.minor.patch` parser (`version.go`).
+- Use cases for all six Terraform entities, including run transitions and module
+  version publication.
+- Referential integrity in the service layer: parent-existence checks
+  (`ExistsFunc`, `ProjectFinder`, `WorkspaceFinder`) and delete guards
+  (`Dependents`) that refuse to orphan children.
+- Inheritance instead of instruction: a workspace takes its organization from
+  its project, a run takes `auto_apply` from its workspace. Neither is accepted
+  from the client.
+- In-memory adapters for every port, built on one generic `store[T]` that owns
+  the mutex, context checks, unique-key index, ordering and copying.
+- Nested REST routes for all entities, with sensitive variable values omitted
+  from every response.
+- `ErrConflict` (409 `CONFLICT`), distinct from `ErrAlreadyExists`.
 - `UserService` with injectable `IDGenerator` and `Clock`.
 - Thread-safe in-memory `UserRepository` with an email uniqueness index.
 - Graceful shutdown via `signal.NotifyContext` (SIGINT/SIGTERM).
 - Tests across domain, config, observability, repository, service, transport and
-  app lifecycle: 63 test functions, 95.0% statement coverage
+  app lifecycle: 100 test functions, 90.9% statement coverage
   (`go test -coverpkg=./...`).
 - Multi-stage Dockerfile onto distroless `nonroot`; Compose file; Makefile;
   `.golangci.yml`.
@@ -80,6 +93,14 @@ Dependencies point inwards. Full description in
   added without breaking clients.
 - Domain entities reference each other by ID, never by embedded struct; rules
   about one entity live in that entity — [ADR-0005](../decisions/0005-domain-entity-relationships.md).
+- A conflict has its own sentinel — [ADR-0006](../decisions/0006-conflict-sentinel.md).
+- Referential integrity belongs to the use cases, expressed as func-typed ports
+  rather than neighbouring repository interfaces — [ADR-0007](../decisions/0007-referential-integrity-in-use-cases.md).
+- Fiber runs with `Immutable: true` — [ADR-0008](../decisions/0008-immutable-request-strings.md).
+- Deletion never cascades: a parent with children is refused with 409.
+- Runs are never deleted; they record changes to real infrastructure.
+- The store refuses an update that changes an entity's unique key rather than
+  carrying re-indexing logic no caller can reach.
 - `Workspace` stores both `OrganizationID` and `ProjectID`, so it can be scoped
   without a join. Safe only while re-parenting is unsupported.
 - Module versions are `major.minor.patch` only; pre-release and build metadata
@@ -107,12 +128,11 @@ Dependencies point inwards. Full description in
 - `TestRunReturnsListenErrors` binds `203.0.113.1:8080` (TEST-NET-3) to force a
   bind failure; it would behave differently on a host that has that address
   configured.
-- An illegal `Run` status transition returns `ErrInvalidInput` (→ 400). A
-  conflict (409) is arguably more correct; deferred until a use case exposes
-  transitions over HTTP. See docs/sdd/005-domain-model.md.
-- Nothing enforces referential integrity between domain entities — a workspace
-  can name a project ID that does not exist. That belongs to the use case layer
-  and, later, a foreign key.
+- Parent-existence checks are not transactional: a parent deleted between the
+  check and the write would still orphan a child. Negligible in memory; a SQL
+  adapter should use a foreign key, which is the real fix.
+- Users are not linked to organizations. A run's `created_by` is a free-form
+  user ID that nothing validates against the user store.
 - Sensitive variable redaction covers fmt's %v/%s/%+v and log/slog, but not
   `%#v` or a direct read of the `Value` field. Documented, not a guarantee.
 
@@ -124,11 +144,10 @@ None. The bootstrap is finished and committed.
 
 Not started; listed in rough order of likely value.
 
-1. Services, repository ports and endpoints for the Terraform entities. The
-   `User` slice is the template; `Organization` → `Project` → `Workspace` is
-   the natural order, since each depends on the one before.
-2. Persistent adapter (PostgreSQL) implementing the repository ports, with its
-   ping registered as a `handler.ReadinessCheck`.
+1. Persistent adapter (PostgreSQL) implementing the repository ports, with its
+   ping registered as a `handler.ReadinessCheck`. Foreign keys would replace the
+   non-transactional existence checks.
+2. Membership linking users to organizations, and validating `created_by`.
 3. Authentication middleware on the `v1` group (the seam is marked in
    `router.go`).
 4. Pagination and filtering on collection endpoints.
@@ -141,6 +160,18 @@ Not started; listed in rough order of likely value.
 - **2026-08-20** — Initial bootstrap: full project structure, Fiber HTTP layer,
   user use cases, in-memory adapter, tests, Docker, Makefile, SDD documents,
   ADRs 0001–0004.
+- **2026-08-20** — Implemented every layer above the domain for the six
+  Terraform entities: use cases, in-memory adapters over a new generic
+  `store[T]`, handlers and nested routes, wired in `newHandlers`. Added
+  referential integrity and delete guards ([ADR-0007](../decisions/0007-referential-integrity-in-use-cases.md)),
+  `ErrConflict` ([ADR-0006](../decisions/0006-conflict-sentinel.md)), and 37 new
+  tests.
+- **2026-08-20** — Fixed a data-corruption defect found by running the service:
+  Fiber returns strings pointing into fasthttp's recycled request buffer, so an
+  organization ID read from the path and stored on a project was overwritten by
+  later traffic. The server now sets `Immutable: true`
+  ([ADR-0008](../decisions/0008-immutable-request-strings.md)); guarded by
+  `TestPathParametersSurviveLaterRequests`.
 - **2026-08-20** — Added the Terraform domain entities (`Organization`,
   `Project`, `Workspace`, `VariableSet`/`Variable`, `Run`, `Module`) with
   shared validation helpers, a version parser and 25 new tests. Domain layer

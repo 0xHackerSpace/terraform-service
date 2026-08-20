@@ -19,9 +19,9 @@ Status: Accepted · Last updated: 2026-08-20
 | Layer | What is exercised | What is substituted |
 | --- | --- | --- |
 | `domain` | Invariants of every constructor, the run lifecycle, module version ordering, secret redaction, error wrapping. | Nothing. |
-| `repository/memory` | CRUD semantics, ordering, copy-on-store, cancellation, concurrency. | Nothing. |
-| `service` | Use-case rules, error wrapping and propagation. | `IDGenerator` and `Clock` injected for determinism; a hand-written failing repository for the error paths; the real memory adapter otherwise. |
-| `transport/http` | Routing, DTO binding, status and error mapping, middleware, headers, logging. | `handler.UserUseCases` stub for transport-only behaviour; the real service for end-to-end flows. |
+| `repository/memory` | Store mechanics once (CRUD, ordering, cancellation, concurrency); per-adapter, only what each configures differently — scoped uniqueness, parent filters, counts, deep copies. | Nothing. |
+| `service` | Use-case rules, referential integrity, inheritance, delete guards, error wrapping. | `IDGenerator` and `Clock` injected for determinism; closures for `ExistsFunc`/`Dependents` failure paths; the real memory adapters otherwise. |
+| `transport/http` | Routing, DTO binding, status and error mapping, middleware, headers, logging, the whole entity graph. | `handler.UserUseCases` stub for transport-only behaviour; the fully wired application for the Terraform resources. |
 | `app` | Wiring, graceful shutdown, listener failure. | Nothing; a real listener on an ephemeral port. |
 | `config` | Defaults, overrides, validation, combined error reporting. | `t.Setenv`. |
 | `observability` | Level filtering, JSON and text handlers, logger context round-trip and fallbacks. | A `bytes.Buffer` as the log sink. |
@@ -67,14 +67,35 @@ one assertion covers both halves of the contract.
 a limitation rather than a guarantee, and skips if `%#v` ever stops exposing the
 value.
 
-## Notable regression test
+## Integration-shaped transport tests
 
-`TestAccessLogReportsTheMappedStatus` exists because of a real defect found by
-running the service: Fiber invokes the error handler *above* the middleware
-chain, so the logging middleware saw the not-yet-written response status and
-logged `200 / INFO` for every failure. The test asserts the logged status and
-level for success, 4xx and 5xx by decoding the JSON log stream, and it fails
-against the original implementation.
+The Terraform resources are tested through the **fully wired application**
+(`app.New`), not against stubs. That is deliberate: the entity graph only holds
+together when routing, handlers, use cases and adapters agree, and that seam is
+exactly where the interesting defects live. The `client` and `fixture` helpers
+in `terraform_test.go` build an organization → project → workspace chain in a
+few lines, so each test states its own scenario.
+
+Stub-based handler tests remain for transport-only behaviour — error mapping,
+middleware, headers — where a real service would add nothing.
+
+## Notable regression tests
+
+Both of these exist because running the service found a real defect, and both
+fail against the code as it was.
+
+`TestAccessLogReportsTheMappedStatus` — Fiber invokes the error handler *above*
+the middleware chain, so the logging middleware saw the not-yet-written response
+status and logged `200 / INFO` for every failure. It asserts the logged status
+and level for success, 4xx and 5xx by decoding the JSON log stream.
+
+`TestPathParametersSurviveLaterRequests` — Fiber returns strings pointing into
+fasthttp's recycled request buffer, so an organization ID read from the path and
+stored on a project was later overwritten by another request's bytes. The test
+is shaped by the bug: it creates the entity chain, issues unrelated traffic to
+recycle the buffers, and only then re-reads the entities. A test that asserted
+right after creation would have passed. See
+[ADR-0008](../decisions/0008-immutable-request-strings.md).
 
 ## Coverage expectations
 
@@ -82,7 +103,7 @@ Coverage is a signal, not a target. The standard is behavioural: every
 acceptance criterion in [002-requirements.md](002-requirements.md) names the
 test that verifies it, and every error-mapping branch has a case.
 
-`make test-cover` reports the current total, which is **95.0%** of statements.
+`make test-cover` reports the current total, which is **90.9%** of statements.
 
 It passes `-coverpkg=./...` deliberately: the transport subpackages
 (`handler`, `middleware`, `response`) are exercised by tests that live in

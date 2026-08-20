@@ -55,6 +55,9 @@ Status: Superseded by ADR-0010
 | [0003](0003-repository-boundary.md) | Repository ports declared by their consumer | Accepted |
 | [0004](0004-structured-logging.md) | Structured logging with log/slog | Accepted |
 | [0005](0005-domain-entity-relationships.md) | Flat entity references and where behaviour lives | Accepted |
+| [0006](0006-conflict-sentinel.md) | A conflict is its own sentinel, distinct from a uniqueness violation | Accepted |
+| [0007](0007-referential-integrity-in-use-cases.md) | Referential integrity in the use case layer, behind function-typed ports | Accepted |
+| [0008](0008-immutable-request-strings.md) | Request strings are copied, not borrowed | Accepted |
 
 ## Template
 

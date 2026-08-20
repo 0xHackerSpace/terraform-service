@@ -49,8 +49,13 @@ other one. `internal/domain` is the centre and depends on nothing.
 - Errors are wrapped with `%w` and never replaced.
 - Domain entities are built only through their validating constructor. Entities
   reference each other by ID, never by embedded struct.
-- Only `User` has a service, repository and endpoints; the other entities are
-  domain-only. Read `docs/sdd/005-domain-model.md` before extending them.
+- Every entity has a service, repository adapter and endpoints. Read
+  `docs/sdd/004-api-specification.md` before changing a route or payload.
+- Referential integrity is the use case layer's job, never the domain's. Parent
+  checks use `ExistsFunc`/`*Finder`; delete guards use `Dependents`.
+- A child inherits from its parent — a workspace's organization, a run's
+  `auto_apply` — and never accepts it from the client.
+- Single-method dependencies are func types, not interfaces.
 - Tests are external (`package foo_test`), table-driven where behaviour varies,
   and use the standard `testing` package only — no assertion or mocking library.
 - Constructors take dependencies as parameters and return concrete types.
@@ -84,7 +89,7 @@ internal/app/                composition root and lifecycle
 internal/config/             the only reader of the environment
 internal/domain/             entities, invariants, sentinel errors
 internal/service/            use cases; declares the ports it consumes
-internal/repository/memory/  in-memory adapter
+internal/repository/memory/  in-memory adapters over one generic store[T]
 internal/transport/http/     Fiber app, router, error handler
   handler/                   request adaptation and DTOs
   middleware/                request id, logging, recovery, secure headers
@@ -166,8 +171,17 @@ if the change was architectural → project memory updated if the state changed.
 | [0003](docs/decisions/0003-repository-boundary.md) | Repository ports are declared by their consumer. |
 | [0004](docs/decisions/0004-structured-logging.md) | Structured logging with `log/slog`, passed explicitly. |
 | [0005](docs/decisions/0005-domain-entity-relationships.md) | Entities reference each other by ID; entity-only rules live in the entity. |
+| [0006](docs/decisions/0006-conflict-sentinel.md) | `ErrConflict` is distinct from `ErrAlreadyExists`; both are 409. |
+| [0007](docs/decisions/0007-referential-integrity-in-use-cases.md) | Referential integrity in the services, behind function-typed ports. |
+| [0008](docs/decisions/0008-immutable-request-strings.md) | Fiber `Immutable: true` — request strings are copies, never buffer views. |
 
-Non-obvious detail worth knowing: Fiber runs its `ErrorHandler` *above* the
-middleware chain, so middleware cannot read the final status. The logging
-middleware therefore classifies the error itself via `response.Classify`. See
-`TestAccessLogReportsTheMappedStatus`.
+Two non-obvious Fiber details, each found by running the service and each
+guarded by a test that fails without the fix:
+
+1. Fiber runs its `ErrorHandler` *above* the middleware chain, so middleware
+   cannot read the final status. The logging middleware classifies the error
+   itself via `response.Classify`. See `TestAccessLogReportsTheMappedStatus`.
+2. Fiber returns strings pointing into fasthttp's recycled request buffer, so a
+   stored `c.Params` value is silently corrupted by later traffic. The server
+   sets `Immutable: true`; do not remove it. See
+   `TestPathParametersSurviveLaterRequests` and ADR-0008.

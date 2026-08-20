@@ -32,21 +32,69 @@ func New(cfg config.Config, logger *slog.Logger) (*App, error) {
 		return nil, errors.New("app: logger must not be nil")
 	}
 
-	userRepository := memory.NewUserRepository()
-	userService := service.NewUserService(userRepository, nil, nil)
-
-	handlers := transporthttp.Handlers{
-		// No external dependency is required to serve traffic yet, so /ready
-		// registers no checks. Adding a database means passing its ping here.
-		Health: handler.NewHealthHandler(),
-		User:   handler.NewUserHandler(userService),
-	}
-
 	return &App{
 		cfg:    cfg,
 		logger: logger,
-		server: transporthttp.NewServer(cfg.HTTP, logger, handlers),
+		server: transporthttp.NewServer(cfg.HTTP, logger, newHandlers()),
 	}, nil
+}
+
+// newHandlers builds the adapters, the use cases and the handlers. It is a
+// separate function because the composition root grows with the system, and one
+// place that reads top to bottom beats one that scrolls.
+//
+// Two kinds of collaborator are threaded through here and nowhere else:
+// existence and lookup functions, which let a child use case refuse a reference
+// to a parent that is not there, and Dependents, which let a parent refuse a
+// deletion that would orphan its children. The domain deliberately enforces
+// neither — see ADR-0005.
+func newHandlers() transporthttp.Handlers {
+	userRepository := memory.NewUserRepository()
+	organizationRepository := memory.NewOrganizationRepository()
+	projectRepository := memory.NewProjectRepository()
+	workspaceRepository := memory.NewWorkspaceRepository()
+	runRepository := memory.NewRunRepository()
+	variableSetRepository := memory.NewVariableSetRepository()
+	moduleRepository := memory.NewModuleRepository()
+
+	userService := service.NewUserService(userRepository, nil, nil)
+
+	organizationService := service.NewOrganizationService(organizationRepository, []service.Dependents{
+		{Label: "projects", Count: projectRepository.CountByOrganization},
+		{Label: "variable sets", Count: variableSetRepository.CountByOrganization},
+		{Label: "modules", Count: moduleRepository.CountByOrganization},
+	}, nil, nil)
+
+	projectService := service.NewProjectService(
+		projectRepository,
+		organizationRepository.Exists,
+		[]service.Dependents{{Label: "workspaces", Count: workspaceRepository.CountByProject}},
+		nil, nil,
+	)
+
+	workspaceService := service.NewWorkspaceService(
+		workspaceRepository,
+		projectRepository.FindByID,
+		[]service.Dependents{{Label: "runs", Count: runRepository.CountByWorkspace}},
+		nil, nil,
+	)
+
+	runService := service.NewRunService(runRepository, workspaceRepository.FindByID, nil, nil)
+	variableSetService := service.NewVariableSetService(variableSetRepository, organizationRepository.Exists, nil, nil)
+	moduleService := service.NewModuleService(moduleRepository, organizationRepository.Exists, nil, nil)
+
+	return transporthttp.Handlers{
+		// No external dependency is required to serve traffic yet, so /ready
+		// registers no checks. Adding a database means passing its ping here.
+		Health:       handler.NewHealthHandler(),
+		User:         handler.NewUserHandler(userService),
+		Organization: handler.NewOrganizationHandler(organizationService),
+		Project:      handler.NewProjectHandler(projectService),
+		Workspace:    handler.NewWorkspaceHandler(workspaceService),
+		Run:          handler.NewRunHandler(runService),
+		VariableSet:  handler.NewVariableSetHandler(variableSetService),
+		Module:       handler.NewModuleHandler(moduleService),
+	}
 }
 
 // Server exposes the underlying Fiber app. It exists for tests, which drive the

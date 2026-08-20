@@ -107,10 +107,6 @@ Verified by: `TestRequestIDMiddleware`, `TestErrorMapping`,
 The domain layer models the platform's vocabulary, so use cases can be built on
 enforced invariants rather than on validation scattered across handlers.
 
-Scope note: this requirement covers the **domain layer only**. Services,
-repositories and endpoints for these entities are not in scope — see
-[001-project-overview.md](001-project-overview.md#non-goals).
-
 Acceptance criteria:
 - `Organization`, `Project`, `Workspace`, `VariableSet` (with `Variable`), `Run`
   and `Module` each have a validating constructor that is the only way to obtain
@@ -156,11 +152,86 @@ Acceptance criteria:
 - The value stays readable through the `Value` field, for the executor that
   needs it.
 
+Over HTTP, a sensitive variable's `value` field is **omitted entirely** from
+every response — create, get and list alike. The key, category and flags remain
+visible.
+
 Known limitation: `fmt`'s `%#v` prints the Go-syntax representation and by
-design ignores `Stringer`, so it exposes the value. Recorded by
+design ignores `Stringer`, so it exposes the value in-process. Recorded by
 `TestSensitiveVariableGoSyntaxIsNotRedacted`.
 
-Verified by: `TestSensitiveVariableNeverRenders`.
+Verified by: `TestSensitiveVariableNeverRenders`,
+`TestSensitiveVariableIsNeverReturned`.
+
+### FR-012 — Terraform resources are served end to end
+
+Every entity in FR-009 has a use case, a repository adapter and HTTP endpoints.
+
+Acceptance criteria:
+- The routes in [004-api-specification.md](004-api-specification.md#resource-shape)
+  exist and behave as specified.
+- Collections are nested under their parent; individual resources are addressed
+  by their own ID at the top level.
+- An empty collection serialises as `[]`, never as `null`.
+- A malformed body returns 400 `INVALID_INPUT` with `details.body`.
+
+Verified by: `TestOrganizationEndpoints`, `TestRunLifecycleOverHTTP`,
+`TestModuleRegistryEndpoints`, `TestCollectionsSerialiseAsArrays`,
+`TestMalformedBodyIsRejectedConsistently`.
+
+### FR-013 — Referential integrity
+
+The use case layer enforces the relationships the domain deliberately does not.
+See [ADR-0007](../decisions/0007-referential-integrity-in-use-cases.md).
+
+Acceptance criteria:
+- Creating a child under a parent that does not exist returns 404.
+- Listing a parent's children returns 404 when the parent does not exist, so an
+  empty list always means "none yet".
+- Deleting a parent that still has children returns 409 `CONFLICT`; the
+  deletion succeeds once the children are gone.
+- Nothing cascades.
+
+Verified by: `TestChildRequiresAnExistingParent`,
+`TestDeleteIsRefusedWhileChildrenRemain`, `TestDeleteSucceedsOnceChildrenAreGone`,
+`TestDeleteIsRefusedWhileDependentsRemain`.
+
+### FR-014 — Inherited fields are not accepted from clients
+
+Acceptance criteria:
+- A workspace's `organization_id` is read from its project, not from the body.
+- A run's `auto_apply` is read from its workspace at creation, so a later change
+  to the workspace does not alter a queued run.
+- A run's `status` is always `pending` at creation.
+
+Verified by: `TestWorkspaceInheritsItsOrganization`,
+`TestWorkspaceServiceDerivesItsOrganization`, `TestRunServiceInheritsAutoApply`,
+`TestRunLifecycleOverHTTP`.
+
+### FR-015 — Scoped uniqueness
+
+Acceptance criteria:
+- An organization name is unique globally, case-insensitively.
+- A project name is unique within its organization.
+- A workspace name is unique within its **organization**, not merely within its
+  project.
+- A module's `namespace/name/provider` is unique within its organization.
+- A module version is unique within its module.
+
+Verified by: `TestProjectServiceScopesNameUniquenessToTheOrganization`,
+`TestWorkspaceRepositoryScopesUniquenessToTheOrganization`,
+`TestProjectRepositoryScopesUniquenessToTheOrganization`,
+`TestModuleRepositoryStoresADeepCopy`, `TestModuleService`.
+
+### FR-016 — Run transitions over HTTP
+
+Acceptance criteria:
+- `POST /api/v1/runs/{id}/transition` advances a run and persists the result.
+- An unknown status returns 400; a legal status unreachable from the current one
+  returns 409 `CONFLICT`.
+- A refused transition leaves the stored run unchanged.
+
+Verified by: `TestRunLifecycleOverHTTP`, `TestRunServiceTransitionPersists`.
 
 ## Non-functional requirements
 
@@ -219,6 +290,20 @@ Acceptance criteria:
 - The test suite passes under `-race`.
 
 Verified by: `TestUserRepositoryIsConcurrencySafe`, `make test`.
+
+### NFR-009 — Request values outlive the request safely
+
+Fiber returns strings that point into fasthttp's recycled request buffer. Any
+such value stored in an entity that outlives the request would be silently
+overwritten by later traffic.
+
+Acceptance criteria:
+- A path parameter stored on an entity is still intact after unrelated requests
+  have reused the buffers.
+- The guarantee holds without per-handler discipline.
+
+Verified by: `TestPathParametersSurviveLaterRequests`. See
+[ADR-0008](../decisions/0008-immutable-request-strings.md).
 
 ### NFR-006 — Baseline security posture
 

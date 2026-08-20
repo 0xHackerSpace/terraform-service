@@ -12,6 +12,11 @@ var (
 	ErrNotFound = errors.New("not found")
 	// ErrAlreadyExists signals a uniqueness violation.
 	ErrAlreadyExists = errors.New("already exists")
+	// ErrConflict signals that the request is well-formed but cannot be
+	// satisfied in the resource's current state: an illegal run transition, or
+	// deleting a parent that still has children. It is distinct from
+	// ErrAlreadyExists, which is specifically a uniqueness violation.
+	ErrConflict = errors.New("conflict")
 	// ErrInvalidInput signals that the caller supplied invalid data.
 	ErrInvalidInput = errors.New("invalid input")
 )

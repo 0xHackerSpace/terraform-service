@@ -64,7 +64,7 @@ func toUserResponse(user domain.User) UserResponse {
 func (h *UserHandler) Create(c *fiber.Ctx) error {
 	var req CreateUserRequest
 	if err := c.BodyParser(&req); err != nil {
-		return &domain.ValidationError{Field: "body", Message: "must be a valid JSON object"}
+		return errInvalidBody
 	}
 
 	user, err := h.users.Create(c.UserContext(), service.CreateUserInput{
@@ -79,7 +79,7 @@ func (h *UserHandler) Create(c *fiber.Ctx) error {
 
 // Get handles GET /api/v1/users/:id.
 func (h *UserHandler) Get(c *fiber.Ctx) error {
-	user, err := h.users.Get(c.UserContext(), c.Params("id"))
+	user, err := h.users.Get(c.UserContext(), c.Params(paramUserID))
 	if err != nil {
 		return err
 	}
@@ -102,7 +102,7 @@ func (h *UserHandler) List(c *fiber.Ctx) error {
 
 // Delete handles DELETE /api/v1/users/:id.
 func (h *UserHandler) Delete(c *fiber.Ctx) error {
-	if err := h.users.Delete(c.UserContext(), c.Params("id")); err != nil {
+	if err := h.users.Delete(c.UserContext(), c.Params(paramUserID)); err != nil {
 		return err
 	}
 	return response.NoContent(c)

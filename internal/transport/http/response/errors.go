@@ -13,6 +13,7 @@ import (
 const (
 	CodeNotFound         = "NOT_FOUND"
 	CodeAlreadyExists    = "ALREADY_EXISTS"
+	CodeConflict         = "CONFLICT"
 	CodeInvalidInput     = "INVALID_INPUT"
 	CodeBadRequest       = "BAD_REQUEST"
 	CodePayloadTooLarge  = "PAYLOAD_TOO_LARGE"
@@ -26,7 +27,8 @@ const (
 // middleware, which must know the resulting status before Fiber has written it.
 //
 // Mapping: ErrNotFound -> 404, ErrInvalidInput -> 400, ErrAlreadyExists -> 409,
-// *fiber.Error -> its own status, anything else -> 500 with a generic message.
+// ErrConflict -> 409, *fiber.Error -> its own status, anything else -> 500 with
+// a generic message.
 func Classify(err error) (status int, code, message string, details map[string]string) {
 	var validationErr *domain.ValidationError
 	if errors.As(err, &validationErr) {
@@ -39,6 +41,8 @@ func Classify(err error) (status int, code, message string, details map[string]s
 		return fiber.StatusNotFound, CodeNotFound, "resource not found", nil
 	case errors.Is(err, domain.ErrAlreadyExists):
 		return fiber.StatusConflict, CodeAlreadyExists, "resource already exists", nil
+	case errors.Is(err, domain.ErrConflict):
+		return fiber.StatusConflict, CodeConflict, "resource is not in a state that allows this operation", nil
 	case errors.Is(err, domain.ErrInvalidInput):
 		return fiber.StatusBadRequest, CodeInvalidInput, "invalid input", nil
 	}

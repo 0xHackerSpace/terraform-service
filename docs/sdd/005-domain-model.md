@@ -11,10 +11,9 @@ The model describes a Terraform collaboration platform: organizations own
 projects, projects hold workspaces, workspaces execute runs, and organizations
 also own the variable sets and registry modules those runs consume.
 
-> **Implementation status.** Every entity below exists and is enforced in
-> `internal/domain`. Only `User` currently has a service, a repository and HTTP
-> endpoints; the others are the domain layer alone. See
-> [001-project-overview.md](001-project-overview.md#non-goals).
+> **Implementation status.** Every entity below is enforced in
+> `internal/domain` and served end to end — use case, repository adapter and
+> HTTP endpoints. See [004-api-specification.md](004-api-specification.md).
 
 ## Entity map
 
@@ -199,11 +198,16 @@ The transition table is written once, in `runTransitions`; `Valid` and
 declaring where it can go. `TransitionTo` refuses an illegal move and leaves the
 run untouched — no partial mutation.
 
-**Open question.** An illegal transition returns a `*ValidationError`, so it
-classifies as `ErrInvalidInput` → HTTP 400. Semantically it is closer to a
-conflict (409). No use case exposes transitions over HTTP yet; when one does,
-introducing a conflict sentinel and mapping it in `response.Classify` is worth
-revisiting. Recorded here rather than guessed at now.
+`TransitionTo` splits its failures by cause: a malformed argument — an unknown
+status, a zero timestamp — is a `*ValidationError` (→ 400), while a move that is
+simply unavailable from the current status wraps `ErrConflict` (→ 409). The
+request is well-formed there; the state is what refuses it.
+
+That split resolves the open question this document previously carried. It was
+deferred until a use case exposed transitions over HTTP; `POST
+/api/v1/runs/{id}/transition` now does, and deleting a parent that still has
+children turned out to need the same semantics. See
+[ADR-0006](../decisions/0006-conflict-sentinel.md).
 
 ### Module
 
@@ -246,8 +250,13 @@ var (
     ErrNotFound      = errors.New("not found")
     ErrAlreadyExists = errors.New("already exists")
     ErrInvalidInput  = errors.New("invalid input")
+    ErrConflict      = errors.New("conflict")
 )
 ```
+
+`ErrAlreadyExists` is specifically a uniqueness violation; `ErrConflict` is a
+well-formed request that the resource's current state refuses. Both map to 409
+and carry different codes, because the client's next move differs.
 
 These are the terms in which the whole application speaks about failure. Layers
 wrap them with `%w` to add context; callers classify with `errors.Is`.
@@ -273,10 +282,15 @@ checks it. The repository enforces it and returns `ErrAlreadyExists`:
 
 | Entity | Expected unique key |
 | --- | --- |
-| `User` | `Email` (enforced today by the in-memory adapter). |
-| `Organization` | `Name`. |
-| `Workspace` | `Name` within an organization. |
+| `User` | `Email`. |
+| `Organization` | `Name`, case-insensitively. |
+| `Project` | `Name` within an organization. |
+| `Workspace` | `Name` within an **organization**, not merely within its project. |
+| `VariableSet` | `Name` within an organization. |
 | `Module` | `namespace/name/provider` within an organization. |
+
+All of these are enforced by the in-memory adapters today, through the store's
+unique-key index.
 
 The two uniqueness rules that *are* in the domain are internal to a single
 entity — variable keys within a set, versions within a module — because there

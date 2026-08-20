@@ -25,9 +25,12 @@ In scope today:
 
 - HTTP API with a versioned prefix (`/api/v1`) and operational endpoints.
 - CRUD-shaped use cases for `User` (create, get, list, delete).
-- Domain entities and invariants for `Organization`, `Project`, `Workspace`,
-  `VariableSet`, `Run` and `Module` — the platform's vocabulary, including the
-  run lifecycle. See [005-domain-model.md](005-domain-model.md).
+- The Terraform platform itself, served end to end: `Organization`, `Project`,
+  `Workspace`, `VariableSet`, `Run` and `Module`, each with a use case, a
+  repository adapter and HTTP endpoints. See
+  [004-api-specification.md](004-api-specification.md).
+- Referential integrity and delete guards in the use case layer, so nothing is
+  orphaned and no child names a parent that does not exist.
 - Environment-based configuration validated at startup.
 - Structured logging with request correlation.
 - Centralized error mapping with a stable error envelope.
@@ -45,9 +48,10 @@ not in anticipation of one.
 - A durable datastore. The `UserRepository` port exists precisely so one can be
   added without touching the service or the domain.
 - Update semantics (`PUT`/`PATCH`) — not required by any current use case.
-- Services, repositories and endpoints for the Terraform entities. They exist in
-  the domain layer only; wiring them up is the next increment, and the shape of
-  that work is already set by the `User` slice.
+- Membership between users and organizations. `created_by` on a run is a
+  free-form user ID; there is no ownership model yet.
+- Cascade delete. A parent with children is refused, not emptied — runs record
+  changes to real infrastructure, so the caller walks the tree deliberately.
 - Metrics, tracing and OpenAPI generation. See
   [007-operational-requirements.md](007-operational-requirements.md).
 - Pagination and filtering on the collection endpoint. The list response is

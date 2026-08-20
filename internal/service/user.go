@@ -1,12 +1,9 @@
-// Package service holds the application use cases. It orchestrates the domain
-// and the ports it depends on, and knows nothing about HTTP or Fiber.
 package service
 
 import (
 	"context"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/0xhackerspace/terraform-service/internal/domain"
 )
@@ -21,13 +18,6 @@ type UserRepository interface {
 	Delete(ctx context.Context, id string) error
 }
 
-// IDGenerator produces unique identifiers for new entities. It is a port so
-// tests can make identifiers deterministic.
-type IDGenerator func() string
-
-// Clock returns the current time. Injected for the same reason as IDGenerator.
-type Clock func() time.Time
-
 // UserService implements the user use cases.
 type UserService struct {
 	repository UserRepository
@@ -38,12 +28,7 @@ type UserService struct {
 // NewUserService wires a UserService. newID and now are optional: when nil,
 // sensible production defaults are used.
 func NewUserService(repository UserRepository, newID IDGenerator, now Clock) *UserService {
-	if newID == nil {
-		newID = defaultIDGenerator
-	}
-	if now == nil {
-		now = time.Now
-	}
+	newID, now = defaults(newID, now)
 	return &UserService{repository: repository, newID: newID, now: now}
 }
 

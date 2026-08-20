@@ -66,12 +66,64 @@ must print nothing.
 | `internal/config` | The only reader of the environment. Loads, defaults, validates. |
 | `internal/domain` | Entities, invariants, sentinel errors. Framework-free. |
 | `internal/service` | Use cases; declares the ports it consumes. |
-| `internal/repository/memory` | In-memory adapter for `service.UserRepository`. |
+| `internal/repository/memory` | In-memory adapters for every repository port, over one generic `store[T]`. |
 | `internal/transport/http` | Fiber app construction, routing, error handler. |
 | `internal/transport/http/handler` | Request/response adaptation and DTOs. |
 | `internal/transport/http/middleware` | Request id, access logging, recovery, secure headers. |
 | `internal/transport/http/response` | Wire format: success helpers, error envelope, error classification. |
 | `internal/observability` | Logger construction and context propagation. |
+
+## Cross-entity dependencies
+
+The domain does not enforce referential integrity; the use case layer does. Each
+cross-entity need is a **function type declared by the consumer**, not an
+interface, so a service depends on exactly the behaviour it uses and a test
+substitutes it with a closure:
+
+| Type | Used by | Purpose |
+| --- | --- | --- |
+| `ExistsFunc` | project, variable set, module | Refuse a reference to a missing organization. |
+| `ProjectFinder` | workspace | Resolve the project, and inherit its organization. |
+| `WorkspaceFinder` | run | Resolve the workspace, and inherit its `AutoApply`. |
+| `Dependents` | organization, project, workspace | Count children, to refuse a deletion that would orphan them. |
+
+The composition root supplies them as method values
+(`organizationRepository.Exists`, `projectRepository.CountByOrganization`). See
+[ADR-0007](../decisions/0007-referential-integrity-in-use-cases.md).
+
+```mermaid
+flowchart LR
+    OrgSvc[OrganizationService] -.->|Dependents| PrjRepo[(projects)]
+    OrgSvc -.->|Dependents| VarRepo[(variable sets)]
+    OrgSvc -.->|Dependents| ModRepo[(modules)]
+    PrjSvc[ProjectService] -.->|ExistsFunc| OrgRepo[(organizations)]
+    PrjSvc -.->|Dependents| WsRepo[(workspaces)]
+    WsSvc[WorkspaceService] -.->|ProjectFinder| PrjRepo
+    WsSvc -.->|Dependents| RunRepo[(runs)]
+    RunSvc[RunService] -.->|WorkspaceFinder| WsRepo
+```
+
+## The in-memory store
+
+Seven adapters would otherwise repeat the same mutex, context check and
+uniqueness bookkeeping, so `internal/repository/memory` is built on one generic
+`store[T]`. Identity, uniqueness and copying are supplied per entity:
+
+```go
+newStore("workspace",
+    func(w domain.Workspace) string { return w.ID },
+    func(w domain.Workspace) string { return w.OrganizationID + "/" + strings.ToLower(w.Name) },
+    nil, // no reference types, so a value copy is enough
+)
+```
+
+Two entities own slices — `VariableSet.Variables` and `Module.Versions` — and
+supply a real deep copy, because a value copy would share the backing array with
+the caller.
+
+The store refuses an update that changes the unique key rather than re-indexing:
+nothing renames an entity today, so the alternative would be untested code on a
+path no caller can reach.
 
 ## Request lifecycle
 
@@ -130,13 +182,17 @@ reported 200 for every failure. See `TestAccessLogReportsTheMappedStatus`.
 Constructor injection, written out by hand in `internal/app.New`:
 
 ```go
-userRepository := memory.NewUserRepository()
-userService    := service.NewUserService(userRepository, nil, nil)
-handlers       := transporthttp.Handlers{
-    Health: handler.NewHealthHandler(),
-    User:   handler.NewUserHandler(userService),
-}
+projectService := service.NewProjectService(
+    projectRepository,
+    organizationRepository.Exists,
+    []service.Dependents{{Label: "workspaces", Count: workspaceRepository.CountByProject}},
+    nil, nil,
+)
 ```
+
+`app.New` delegates the graph to `newHandlers`, which reads top to bottom:
+adapters, then use cases, then handlers. It is the longest function in the
+project, and deliberately so — it is the one place the whole system is visible.
 
 No container, no reflection, no code generation. See
 [ADR-0002](../decisions/0002-explicit-dependency-injection.md).
@@ -194,7 +250,7 @@ failure is surfaced as a startup error rather than a silent hang.
 
 | To add | Change |
 | --- | --- |
-| A datastore | New adapter package implementing `service.UserRepository`; swap one line in `app.New`; register its ping as a `handler.ReadinessCheck`. |
+| A datastore | New adapter package implementing the repository ports; swap the constructors in `newHandlers`; register its ping as a `handler.ReadinessCheck`. |
 | Authentication | A middleware applied to the `v1` group; the seam is marked in `router.go`. |
 | A resource | Entity in `domain`, use cases in `service`, port beside them, handler plus a field on `Handlers`. |
 | Metrics / tracing | Middleware in the chain, constructed in `app.New`. |
