@@ -1,0 +1,27 @@
+# A small, pragmatic linter set: the vet-level defaults plus a few checks that
+# catch real defects. Enabling dozens of linters produces noise, not quality.
+version: "2"
+
+linters:
+  default: none
+  enable:
+    - errcheck     # unchecked errors
+    - govet        # go vet
+    - ineffassign  # assignments that are never used
+    - staticcheck  # correctness and simplification
+    - unused       # dead code
+    - bodyclose    # unclosed HTTP response bodies
+    - errorlint    # wrong error comparison / missing %w
+
+  exclusions:
+    rules:
+      # Tests may ignore errors from cleanup helpers, and bodyclose cannot see
+      # through the shared request helper that closes bodies via t.Cleanup.
+      - path: _test\.go
+        linters:
+          - errcheck
+          - bodyclose
+
+formatters:
+  enable:
+    - gofmt
